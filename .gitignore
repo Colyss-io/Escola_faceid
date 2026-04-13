@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Fotos de alunos (dados sensíveis / pesados)
+fotos/
+
+# Logs e temporários
+*.log
+*.tmp
+
+# Ambiente
+.env

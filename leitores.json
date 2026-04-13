@@ -1,0 +1,18 @@
+[
+  {
+    "id": "1d815bcc",
+    "nome": "Entrada",
+    "ip": "192.168.0.38",
+    "local": "entrada da escola",
+    "ativo": true,
+    "direcao": "both"
+  },
+  {
+    "id": "07544f6b",
+    "nome": "Saída",
+    "ip": "192.168.0.129",
+    "local": "Saída",
+    "direcao": "both",
+    "ativo": true
+  }
+]
