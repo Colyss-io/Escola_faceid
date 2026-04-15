@@ -35,17 +35,23 @@ from pathlib import Path
 multiprocessing.freeze_support()  # necessário para PyInstaller no Windows
 
 # Força UTF-8 no stdout/stderr para evitar erros com caracteres especiais no Windows
-if sys.stdout.encoding != "utf-8":
+if sys.stdout and sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-if sys.stderr.encoding != "utf-8":
+if sys.stderr and sys.stderr.encoding != "utf-8":
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 
 def _base_path() -> Path:
-    """Retorna o diretório base: pasta do .exe ou pasta do script."""
+    """Pasta do .exe (ou do script) — usada para dados mutáveis: json, fotos."""
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
     return Path(__file__).parent
+
+def _resource_path(filename: str) -> Path:
+    """Pasta dos recursos estáticos embutidos pelo PyInstaller (_MEIPASS) ou do script."""
+    if getattr(sys, "frozen", False):
+        return Path(sys._MEIPASS) / filename
+    return Path(__file__).parent / filename
 
 import threading
 import requests
@@ -1136,7 +1142,7 @@ async def editar_pessoa(
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    p = _base_path() / "index.html"
+    p = _resource_path("index.html")
     if p.exists():
         return HTMLResponse(p.read_text(encoding="utf-8"))
     return HTMLResponse("<h2>Coloque o index.html na mesma pasta que o executável</h2>")
@@ -1145,7 +1151,7 @@ def index():
 @app.get("/image.png")
 def serve_image():
     """Serve a imagem PNG do logo"""
-    p = _base_path() / "image.png"
+    p = _resource_path("image.png")
     if p.exists():
         return FileResponse(p, media_type="image/png")
     # Retorna um PNG vazio de 1x1 pixel como fallback
