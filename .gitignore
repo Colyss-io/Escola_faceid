@@ -1,17 +1,14 @@
-# Python
+# Build PyInstaller
+EscolaMacae.spec
+EscolaMacae/
+build/
+dist/
+
+# Cache Python
 __pycache__/
-*.py[cod]
+*.pyc
 *.pyo
-.venv/
+
+# Ambiente virtual
 venv/
-env/
-
-# Fotos de alunos (dados sensíveis / pesados)
-fotos/
-
-# Logs e temporários
-*.log
-*.tmp
-
-# Ambiente
-.env
+.venv/

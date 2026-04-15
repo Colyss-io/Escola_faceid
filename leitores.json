@@ -6,13 +6,5 @@
     "local": "entrada da escola",
     "ativo": true,
     "direcao": "both"
-  },
-  {
-    "id": "07544f6b",
-    "nome": "Saída",
-    "ip": "192.168.0.129",
-    "local": "Saída",
-    "direcao": "both",
-    "ativo": true
   }
 ]

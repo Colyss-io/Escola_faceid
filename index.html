@@ -807,6 +807,24 @@
       margin-top: 12px
     }
 
+    /* ── PESSOAS ── */
+    .pessoas-subtabs { display:flex; gap:6px; margin-bottom:18px }
+    .pessoas-subtab  { padding:4px 18px; border-radius:999px; border:1px solid var(--border2); background:transparent; color:var(--hint); cursor:pointer; font-size:12px; font-weight:500; font-family:inherit; transition:all .15s }
+    .pessoas-subtab.active { background:var(--teal); color:var(--navy); border-color:var(--teal); font-weight:700 }
+    .pessoas-search { width:100%; padding:8px 12px; border:1px solid var(--border2); border-radius:var(--rs); background:rgba(13,27,42,.6); color:var(--text); font-size:13px; font-family:inherit; outline:none; margin-bottom:14px; transition:border-color .2s,box-shadow .2s }
+    .pessoas-search:focus { border-color:var(--teal); box-shadow:0 0 0 3px rgba(0,196,180,.12) }
+    .pessoas-search::placeholder { color:var(--hint) }
+    .pessoas-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:12px }
+    .pessoa-card { background:var(--surface2); border:1px solid var(--border); border-radius:var(--r); padding:16px 12px 12px; text-align:center; transition:border-color .2s }
+    .pessoa-card:hover { border-color:var(--border2) }
+    .pessoa-foto-wrap { width:72px; height:72px; border-radius:50%; margin:0 auto 10px; overflow:hidden; border:2px solid var(--border2); background:var(--navy3) }
+    .pessoa-foto { width:100%; height:100%; object-fit:cover; display:block }
+    .pessoa-avatar { width:72px; height:72px; border-radius:50%; background:rgba(0,196,180,.12); color:var(--teal); font-size:22px; font-weight:700; display:flex; align-items:center; justify-content:center; margin:0 auto 10px; border:2px solid var(--border2) }
+    .pessoa-nome { font-size:13px; font-weight:600; color:var(--text); margin-bottom:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .pessoa-mat  { font-size:11px; color:var(--hint); margin-bottom:4px; font-family:monospace }
+    .pessoa-info { font-size:10px; color:var(--hint); margin-bottom:8px; line-height:1.5 }
+    .pessoas-empty { text-align:center; padding:48px 16px; color:var(--hint); font-size:13px; grid-column:1/-1 }
+
     .modal-bg {
       display: none;
       position: fixed;
@@ -856,7 +874,11 @@
     <div class="hdr-div"></div>
     <nav class="nav-tabs">
       <button class="nav-tab active" onclick="showPage('cadastro',this)">Cadastrar aluno</button>
+      <button class="nav-tab" onclick="showPage('funcionario',this)">Cadastrar funcionário</button>
       <button class="nav-tab" onclick="showPage('importar',this)">Importar em lote</button>
+      <button class="nav-tab" onclick="showPage('pessoas',this); carregarPessoas()">
+        Pessoas <span class="badge-count" id="badgePessoas">0</span>
+      </button>
       <button class="nav-tab" onclick="showPage('leitores',this)">
         Leitores <span class="badge-count" id="badgeLeitores">0</span>
       </button>
@@ -955,6 +977,65 @@
     </div>
   </div>
 
+  <!-- ── FUNCIONÁRIO ── -->
+  <div class="page" id="page-funcionario">
+    <div class="grid2">
+
+      <div>
+        <div class="section-title">Dados do funcionário</div>
+        <div class="card">
+          <div class="status s-idle" id="funcStatusBar">Preencha os campos e selecione uma foto.</div>
+          <div class="field"><span class="field-label">CPF *</span><input type="text" id="funcMatricula"
+              placeholder="000.000.000-00" maxlength="14" inputmode="numeric" oninput="mascaraCPF(this)"></div>
+          <div class="field"><span class="field-label">Nome completo *</span><input type="text" id="funcNome"
+              placeholder="Ex: João da Silva"></div>
+          <div class="field"><span class="field-label">Cargo *</span><input type="text" id="funcCargo"
+              placeholder="Ex: Professor, Diretor, Auxiliar..."></div>
+          <div class="foto-area" id="funcFotoBox" onclick="document.getElementById('funcFileInput').click()">
+            <div id="funcFotoContent">
+              <svg class="foto-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--teal)"
+                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
+                <circle cx="12" cy="13" r="4" />
+              </svg>
+              <p>Clique para selecionar a foto</p>
+              <p class="sub">JPG, JPEG ou PNG</p>
+            </div>
+          </div>
+          <input type="file" id="funcFileInput" accept=".jpg,.jpeg,.png" onchange="funcPreviewFoto(event)">
+          <button class="btn btn-primary btn-block" id="funcBtnSend" onclick="cadastrarFuncionario()">Enviar para todos os
+            leitores</button>
+          <div id="funcResultadoLeitores" style="margin-top:12px;display:none">
+            <div
+              style="font-size:11px;font-weight:600;color:var(--hint);margin-bottom:6px;text-transform:uppercase;letter-spacing:.4px">
+              Resultado por leitor</div>
+            <div id="funcResultadoLista"></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">Leitores ativos</div>
+        <div class="card" style="margin-bottom:16px">
+          <div class="card-label"><span class="dot dot-amber"></span>Equipamentos</div>
+          <div id="funcLeitoresResumo" style="color:var(--hint);font-size:13px">Carregando...</div>
+        </div>
+
+        <div class="section-title">Últimos acessos</div>
+        <div class="card">
+          <div class="card-label"><span class="dot dot-teal"></span>Tempo real</div>
+          <div class="log-list mini" id="funcMiniLogList">
+            <div class="log-empty">Aguardando eventos...</div>
+          </div>
+          <button class="ver-mais" onclick="showPage('log', document.querySelectorAll('.nav-tab')[3])">
+            Ver todos os registros →
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
   <!-- ── IMPORTAR EM LOTE ── -->
   <div class="page" id="page-importar">
     <div class="grid2">
@@ -1022,6 +1103,45 @@
         </div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- ── PESSOAS ── -->
+  <div class="page" id="page-pessoas">
+    <div class="section-title">Pessoas cadastradas</div>
+
+    <!-- painel reenvio total -->
+    <div class="card" id="reenvioCard" style="margin-bottom:16px;display:none">
+      <div class="card-label"><span class="dot dot-teal"></span>Reenviando para o leitor…</div>
+      <div style="margin:8px 0 6px">
+        <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:5px">
+          <span id="reenvioLabel">Aguardando…</span>
+          <span id="reenvioPct">0%</span>
+        </div>
+        <div style="height:6px;border-radius:3px;background:var(--navy3);overflow:hidden">
+          <div id="reenvioBar" style="height:100%;width:0%;background:var(--teal);border-radius:3px;transition:width .4s ease"></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:18px;margin-top:8px;font-size:12px">
+        <span style="color:var(--teal)">✓ <span id="reenvioOk">0</span> ok</span>
+        <span style="color:var(--red-txt)">✗ <span id="reenvioErro">0</span> erro(s)</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+        <input class="pessoas-search" type="text" id="pessoasBusca" placeholder="Buscar por nome ou matrícula…" oninput="renderPessoas()" style="flex:1;min-width:180px;margin-bottom:0">
+        <button class="btn btn-ghost btn-sm" id="btnReenviarTodos" onclick="confirmarReenvioTotal()" style="white-space:nowrap;flex-shrink:0">
+          ↺ Reenviar todos ao leitor
+        </button>
+      </div>
+      <div class="pessoas-subtabs">
+        <button class="pessoas-subtab active" onclick="filtrarPessoas('aluno',this)">Alunos</button>
+        <button class="pessoas-subtab" onclick="filtrarPessoas('funcionario',this)">Funcionários</button>
+      </div>
+      <div class="pessoas-grid" id="pessoasGrid">
+        <div class="pessoas-empty">Nenhuma pessoa cadastrada ainda.</div>
+      </div>
     </div>
   </div>
 
@@ -1119,6 +1239,51 @@
     </div>
   </div>
 
+  <!-- ── MODAL EDITAR PESSOA ── -->
+  <div class="modal-bg" id="modalPessoa">
+    <div class="modal" style="max-width:460px;max-height:90vh;overflow-y:auto">
+      <h3 id="mpTitulo">Editar pessoa</h3>
+      <input type="hidden" id="mpFotoKey">
+      <input type="hidden" id="mpTipo">
+      <div class="foto-area" id="mpFotoBox" onclick="document.getElementById('mpFileInput').click()" style="margin-bottom:14px">
+        <div id="mpFotoContent">
+          <svg class="foto-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--teal)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <p style="font-size:12px;color:var(--muted)">Clique para trocar a foto</p>
+        </div>
+      </div>
+      <input type="file" id="mpFileInput" accept=".jpg,.jpeg,.png" onchange="mpPreviewFoto(event)">
+      <div class="field"><span class="field-label">Nome completo *</span><input type="text" id="mpNome"></div>
+      <div id="mpCamposAluno">
+        <div class="field"><span class="field-label">Data de nascimento</span><input type="date" id="mpNascimento"></div>
+        <div class="row2">
+          <div class="field"><span class="field-label">Ano</span>
+            <select id="mpAno">
+              <option value="">Selecione</option>
+              <option>1º Ano</option><option>2º Ano</option><option>3º Ano</option>
+              <option>4º Ano</option><option>5º Ano</option><option>6º Ano</option>
+              <option>7º Ano</option><option>8º Ano</option><option>9º Ano</option>
+            </select>
+          </div>
+          <div class="field"><span class="field-label">Turma</span><input type="text" id="mpTurma"></div>
+        </div>
+        <div class="field"><span class="field-label">Turno</span>
+          <select id="mpTurno">
+            <option value="">Selecione</option>
+            <option>Matutino</option><option>Vespertino</option><option>Noturno</option><option>Integral</option>
+          </select>
+        </div>
+      </div>
+      <div id="mpCamposFuncionario" style="display:none">
+        <div class="field"><span class="field-label">Cargo</span><input type="text" id="mpCargo"></div>
+      </div>
+      <div class="status s-idle" id="mpStatus">Altere os dados e salve para reenviar ao leitor.</div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="fecharModalPessoa()">Cancelar</button>
+        <button class="btn btn-primary" id="mpBtn" onclick="salvarPessoa()">Salvar e reenviar</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     let allLogs = [], allLeitores = [], filtroTipo = 'all', fotoFile = null;
 
@@ -1140,7 +1305,7 @@
     async function carregarLeitores() {
       try {
         const r = await fetch('/leitores'); allLeitores = await r.json();
-        renderLeitores(); renderLeitoresResumo(); atualizarFiltroLeitor();
+        renderLeitores(); renderLeitoresResumo(); renderFuncLeitoresResumo(); atualizarFiltroLeitor();
         document.getElementById('badgeLeitores').textContent = allLeitores.length;
       } catch (_) { }
     }
@@ -1148,7 +1313,7 @@
       try {
         const r = await fetch('/logs?limit=200'), data = await r.json();
         if (JSON.stringify(data) !== JSON.stringify(allLogs)) {
-          allLogs = data; renderLog(); renderMiniLog();
+          allLogs = data; renderLog(); renderMiniLog(); renderFuncMiniLog();
           document.getElementById('badgeLogs').textContent = allLogs.length;
         }
       } catch (_) { }
@@ -1386,6 +1551,78 @@
       finally { btn.disabled = false }
     }
 
+    // ── FUNCIONÁRIO ────────────────────────────────────────
+    let funcFotoFile = null;
+
+    function mascaraCPF(input) {
+      let v = input.value.replace(/\D/g, '').slice(0, 11);
+      if (v.length > 9)      v = v.replace(/^(\d{3})(\d{3})(\d{3})(\d{1,2})$/, '$1.$2.$3-$4');
+      else if (v.length > 6) v = v.replace(/^(\d{3})(\d{3})(\d{1,3})$/,        '$1.$2.$3');
+      else if (v.length > 3) v = v.replace(/^(\d{3})(\d{1,3})$/,               '$1.$2');
+      input.value = v;
+    }
+
+    function funcPreviewFoto(event) {
+      funcFotoFile = event.target.files[0]; if (!funcFotoFile) return;
+      const r = new FileReader();
+      r.onload = e => { document.getElementById('funcFotoContent').innerHTML = `<img src="${e.target.result}" class="foto-preview" alt="preview"><p style="font-size:11px;margin-top:4px">${funcFotoFile.name}</p>` };
+      r.readAsDataURL(funcFotoFile);
+    }
+
+    function setFuncStatus(msg, type) {
+      const el = document.getElementById('funcStatusBar'); el.className = 'status s-' + type;
+      el.innerHTML = type === 'loading' ? `<span class="spinner"></span> ${msg}` : msg;
+    }
+
+    function renderFuncLeitoresResumo() {
+      const el = document.getElementById('funcLeitoresResumo');
+      if (!allLeitores.length) { el.innerHTML = '<span style="color:var(--hint)">Nenhum leitor cadastrado. Vá até a aba <b>Leitores</b> e adicione.</span>'; return }
+      el.innerHTML = allLeitores.map(l => `
+    <div class="resumo-item">
+      ${statusDot(l)}
+      <div style="flex:1"><div class="resumo-nome">${l.nome}</div><div class="resumo-local">${l.local || ''}</div></div>
+      <div class="resumo-ip" style="${l.online === false ? 'color:var(--red-txt)' : ''}">${l.online === false ? 'Offline' : l.ip}</div>
+    </div>`).join('');
+    }
+
+    function renderFuncMiniLog() {
+      const list = document.getElementById('funcMiniLogList');
+      const ultimos = allLogs.slice(0, 8);
+      list.innerHTML = ultimos.length ? ultimos.map(l => logItemHTML(l, true)).join('') : '<div class="log-empty">Aguardando eventos...</div>';
+    }
+
+    async function cadastrarFuncionario() {
+      const matricula = document.getElementById('funcMatricula').value.trim(),
+        nome  = document.getElementById('funcNome').value.trim(),
+        cargo = document.getElementById('funcCargo').value.trim();
+      if (!matricula || !nome || !cargo) { setFuncStatus('Preencha todos os campos obrigatórios.', 'err'); return }
+      if (matricula.replace(/\D/g, '').length !== 11) { setFuncStatus('CPF incompleto. Digite os 11 dígitos.', 'err'); return }
+      if (!funcFotoFile) { setFuncStatus('Selecione uma foto antes de enviar.', 'err'); return }
+      if (!allLeitores.length) { setFuncStatus('Nenhum leitor cadastrado. Adicione leitores primeiro.', 'err'); return }
+      const btn = document.getElementById('funcBtnSend'); btn.disabled = true;
+      setFuncStatus(`Enviando para ${allLeitores.length} leitor(es)...`, 'loading');
+      document.getElementById('funcResultadoLeitores').style.display = 'none';
+      try {
+        const form = new FormData();
+        form.append('cpf', matricula); form.append('nome', nome); form.append('cargo', cargo);
+        form.append('foto', funcFotoFile);
+        const res = await fetch('/cadastrar-funcionario', { method: 'POST', body: form }), data = await res.json();
+        if (!res.ok) { setFuncStatus('Erro: ' + (data.detail || 'falha'), 'err'); return }
+        const total = data.leitores.length, erros = data.leitores.filter(l => l.erro).length, sucesso = total - erros;
+        setFuncStatus(`${sucesso}/${total} leitor(es) atualizados com sucesso.`, erros ? 'err' : 'ok');
+        document.getElementById('funcResultadoLista').innerHTML = data.leitores.map(l => {
+          const ok = l.foto?.ok, fm = l.foto ? (ok ? '· foto ok' : `· foto: ${l.foto.erro || 'erro'}`) : '';
+          const cor = l.erro ? 'var(--red)' : 'var(--teal)';
+          return `<div class="result-leitor"><span style="width:7px;height:7px;border-radius:50%;background:${cor};flex-shrink:0"></span><span class="rl-nome">${l.leitor_nome}</span><span style="color:var(--hint);font-size:11px">${l.erro || (l.usuario + ' ' + fm)}</span></div>`
+        }).join('');
+        document.getElementById('funcResultadoLeitores').style.display = 'block';
+        ['funcMatricula', 'funcNome', 'funcCargo'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('funcFotoContent').innerHTML = `<svg class="foto-icon" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--teal)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg><p>Clique para selecionar a foto</p><p class="sub">JPG, JPEG ou PNG</p>`;
+        funcFotoFile = null; document.getElementById('funcFileInput').value = '';
+      } catch (e) { setFuncStatus('Erro de conexão com o servidor.', 'err') }
+      finally { btn.disabled = false }
+    }
+
     // ── IMPORTAÇÃO EM LOTE ──────────────────────────────────
     let _xlsFile = null, _fotosFiles = [];
 
@@ -1498,6 +1735,203 @@
         } catch (_) {}
       }, 1500);
     }
+
+    // ── PESSOAS ──────────────────────────────────────────
+    let allPessoas = [], pessoasTipoFiltro = 'aluno', mpFotoFile = null;
+
+    function normData(val) {
+      if (!val || val === 'nan' || val === 'None' || val === 'NaT') return '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(val)) return val;                    // já YYYY-MM-DD
+      const br = val.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (br) return `${br[3]}-${br[2]}-${br[1]}`;                        // DD/MM/YYYY
+      const serial = parseFloat(val);
+      if (!isNaN(serial) && serial > 1000) {                               // número serial do Excel
+        const d = new Date(Math.round((serial - 25569) * 86400 * 1000));
+        return d.toISOString().slice(0, 10);
+      }
+      return '';
+    }
+
+    async function carregarPessoas() {
+      try {
+        const r = await fetch('/pessoas');
+        allPessoas = await r.json();
+        document.getElementById('badgePessoas').textContent = allPessoas.length;
+        renderPessoas();
+      } catch (_) {}
+    }
+
+    function filtrarPessoas(tipo, el) {
+      pessoasTipoFiltro = tipo;
+      document.querySelectorAll('.pessoas-subtab').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      renderPessoas();
+    }
+
+    function renderPessoas() {
+      const busca = (document.getElementById('pessoasBusca').value || '').toLowerCase();
+      const grid  = document.getElementById('pessoasGrid');
+      let lista   = allPessoas.filter(p => p.tipo === pessoasTipoFiltro);
+      if (busca) lista = lista.filter(p =>
+        (p.nome || '').toLowerCase().includes(busca) ||
+        (p.matricula || '').toLowerCase().includes(busca) ||
+        (p.cpf || '').toLowerCase().includes(busca)
+      );
+      const label = pessoasTipoFiltro === 'aluno' ? 'aluno' : 'funcionário';
+      if (!lista.length) {
+        grid.innerHTML = `<div class="pessoas-empty">Nenhum ${label} cadastrado ainda.</div>`;
+        return;
+      }
+      grid.innerHTML = lista.map(p => {
+        const ident = p.matricula || p.cpf || '';
+        const info  = p.tipo === 'aluno'
+          ? [p.ano, p.turma, p.turno].filter(Boolean).join(' · ')
+          : (p.cargo || '');
+        const ini = initials(p.nome || '?');
+        const fotoHTML = p.tem_foto
+          ? `<div class="pessoa-foto-wrap"><img class="pessoa-foto" src="/pessoas/foto/${p.foto_key}?t=${Date.now()}" alt="${p.nome}" onerror="this.closest('.pessoa-foto-wrap').outerHTML='<div class=\\'pessoa-avatar\\'>${ini}</div>'"></div>`
+          : `<div class="pessoa-avatar">${ini}</div>`;
+        return `<div class="pessoa-card">
+          ${fotoHTML}
+          <div class="pessoa-nome" title="${p.nome}">${p.nome}</div>
+          <div class="pessoa-mat">${ident}</div>
+          ${info ? `<div class="pessoa-info">${info}</div>` : '<div style="margin-bottom:8px"></div>'}
+          <button class="btn btn-ghost btn-sm" style="width:100%" onclick="editarPessoa('${p.foto_key}')">Editar</button>
+        </div>`;
+      }).join('');
+    }
+
+    function editarPessoa(foto_key) {
+      const p = allPessoas.find(x => x.foto_key === foto_key);
+      if (!p) return;
+      document.getElementById('mpFotoKey').value = foto_key;
+      document.getElementById('mpTipo').value    = p.tipo;
+      document.getElementById('mpTitulo').textContent = p.tipo === 'aluno' ? 'Editar aluno' : 'Editar funcionário';
+      document.getElementById('mpNome').value = p.nome || '';
+      mpFotoFile = null;
+      document.getElementById('mpFileInput').value = '';
+      if (p.tem_foto) {
+        document.getElementById('mpFotoContent').innerHTML = `<img src="/pessoas/foto/${foto_key}?t=${Date.now()}" class="foto-preview" alt="foto">`;
+      } else {
+        document.getElementById('mpFotoContent').innerHTML = `<svg class="foto-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--teal)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg><p style="font-size:12px;color:var(--muted)">Clique para selecionar foto</p>`;
+      }
+      if (p.tipo === 'aluno') {
+        document.getElementById('mpCamposAluno').style.display = '';
+        document.getElementById('mpCamposFuncionario').style.display = 'none';
+        document.getElementById('mpNascimento').value = normData(p.nascimento);
+        document.getElementById('mpAno').value        = p.ano || '';
+        document.getElementById('mpTurma').value      = p.turma || '';
+        document.getElementById('mpTurno').value      = p.turno || '';
+      } else {
+        document.getElementById('mpCamposAluno').style.display = 'none';
+        document.getElementById('mpCamposFuncionario').style.display = '';
+        document.getElementById('mpCargo').value = p.cargo || '';
+      }
+      setMpStatus('Altere os dados e salve para reenviar ao leitor.', 'idle');
+      document.getElementById('mpBtn').disabled = false;
+      document.getElementById('modalPessoa').classList.add('open');
+    }
+
+    function fecharModalPessoa() {
+      document.getElementById('modalPessoa').classList.remove('open');
+    }
+
+    function mpPreviewFoto(event) {
+      mpFotoFile = event.target.files[0];
+      if (!mpFotoFile) return;
+      const r = new FileReader();
+      r.onload = e => {
+        document.getElementById('mpFotoContent').innerHTML = `<img src="${e.target.result}" class="foto-preview" alt="preview">`;
+      };
+      r.readAsDataURL(mpFotoFile);
+    }
+
+    function setMpStatus(msg, type) {
+      const el = document.getElementById('mpStatus');
+      el.className = 'status s-' + type;
+      el.innerHTML = type === 'loading' ? `<span class="spinner"></span> ${msg}` : msg;
+    }
+
+    async function confirmarReenvioTotal() {
+      const total = allPessoas.length;
+      if (!total) { alert('Nenhuma pessoa cadastrada no sistema local.'); return; }
+      if (!confirm(`Reenviar ${total} pessoa(s) para todos os leitores ativos?\n\nUse isso após formatar o leitor para restaurar todos os cadastros.`)) return;
+      document.getElementById('btnReenviarTodos').disabled = true;
+      document.getElementById('reenvioCard').style.display = '';
+      document.getElementById('reenvioBar').style.width = '0%';
+      document.getElementById('reenvioPct').textContent = '0%';
+      document.getElementById('reenvioLabel').textContent = 'Iniciando…';
+      document.getElementById('reenvioOk').textContent = '0';
+      document.getElementById('reenvioErro').textContent = '0';
+      try {
+        const res  = await fetch('/pessoas/reenviar-todos', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) { alert('Erro: ' + (data.detail || 'falha ao iniciar')); return; }
+        _pollReenvio(data.job_id, data.total);
+      } catch (e) {
+        alert('Erro de conexão.');
+        document.getElementById('btnReenviarTodos').disabled = false;
+      }
+    }
+
+    function _pollReenvio(job_id, total) {
+      const iv = setInterval(async () => {
+        try {
+          const r   = await fetch(`/pessoas/reenviar-todos/${job_id}`);
+          const job = await r.json();
+          const pct = total > 0 ? Math.round((job.done / total) * 100) : 0;
+          document.getElementById('reenvioBar').style.width  = pct + '%';
+          document.getElementById('reenvioPct').textContent  = pct + '%';
+          document.getElementById('reenvioLabel').textContent = `${job.done} / ${total} enviado(s)`;
+          document.getElementById('reenvioOk').textContent   = job.ok;
+          document.getElementById('reenvioErro').textContent = job.com_erro;
+          if (job.status === 'done' || job.status === 'error') {
+            clearInterval(iv);
+            document.getElementById('btnReenviarTodos').disabled = false;
+            if (job.status === 'error') {
+              document.getElementById('reenvioLabel').textContent = 'Erro: ' + (job.erro_geral || 'falha desconhecida');
+            } else {
+              document.getElementById('reenvioLabel').textContent =
+                job.com_erro ? `Concluído com ${job.com_erro} erro(s).` : 'Concluído! Todos enviados com sucesso.';
+            }
+          }
+        } catch (_) {}
+      }, 1200);
+    }
+
+    async function salvarPessoa() {
+      const foto_key = document.getElementById('mpFotoKey').value;
+      const tipo     = document.getElementById('mpTipo').value;
+      const nome     = document.getElementById('mpNome').value.trim();
+      if (!nome) { setMpStatus('O nome é obrigatório.', 'err'); return; }
+      document.getElementById('mpBtn').disabled = true;
+      setMpStatus('Enviando para os leitores...', 'loading');
+      const form = new FormData();
+      form.append('nome', nome);
+      if (tipo === 'aluno') {
+        form.append('nascimento', document.getElementById('mpNascimento').value);
+        form.append('ano',        document.getElementById('mpAno').value);
+        form.append('turma',      document.getElementById('mpTurma').value.trim());
+        form.append('turno',      document.getElementById('mpTurno').value);
+      } else {
+        form.append('cargo', document.getElementById('mpCargo').value.trim());
+      }
+      if (mpFotoFile) form.append('foto', mpFotoFile);
+      try {
+        const res  = await fetch(`/pessoas/${foto_key}`, { method: 'PUT', body: form });
+        const data = await res.json();
+        if (!res.ok) { setMpStatus('Erro: ' + (data.detail || 'falha'), 'err'); return; }
+        const total = data.leitores.length, erros = data.leitores.filter(l => l.erro).length;
+        setMpStatus(`${total - erros}/${total} leitor(es) atualizado(s).`, erros ? 'err' : 'ok');
+        await carregarPessoas();
+        setTimeout(fecharModalPessoa, 1200);
+      } catch (e) {
+        setMpStatus('Erro de conexão.', 'err');
+      } finally {
+        document.getElementById('mpBtn').disabled = false;
+      }
+    }
+
   </script>
 </body>
 

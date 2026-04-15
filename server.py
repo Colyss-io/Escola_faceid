@@ -29,16 +29,27 @@ import csv
 import io
 import json
 import time
+import multiprocessing
+from pathlib import Path
+
+multiprocessing.freeze_support()  # necessário para PyInstaller no Windows
 
 # Força UTF-8 no stdout/stderr para evitar erros com caracteres especiais no Windows
 if sys.stdout.encoding != "utf-8":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if sys.stderr.encoding != "utf-8":
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _base_path() -> Path:
+    """Retorna o diretório base: pasta do .exe ou pasta do script."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent
+    return Path(__file__).parent
+
 import threading
 import requests
 import uuid
-from pathlib import Path
 from datetime import datetime
 
 import pandas as pd
@@ -56,7 +67,9 @@ HOST            = "0.0.0.0"
 PORT            = 8000
 POLL_INTERVAL   = 5      # segundos entre consultas
 MAX_LOGS        = 1000   # total de logs em memória
-LEITORES_FILE   = "leitores.json"   # persistência dos leitores
+LEITORES_FILE   = str(_base_path() / "leitores.json")   # persistência dos leitores
+PESSOAS_FILE    = str(_base_path() / "pessoas.json")     # persistência das pessoas
+FOTOS_DIR       = _base_path() / "fotos"                 # fotos das pessoas
 # ─────────────────────────────────────────────
 
 app = FastAPI(title="iDFace Dashboard")
@@ -69,7 +82,11 @@ _leitor_status: dict[str, dict] = {}  # leitor_id -> {online, ultimo_contato}
 _poll_threads: dict[str, threading.Thread] = {}
 _lock = threading.Lock()
 importacao_jobs: dict[str, dict] = {} # job_id -> estado do job de importação em lote
+reenvio_jobs:   dict[str, dict] = {} # job_id -> estado do job de reenvio total
 _ultimo_tipo: dict[str, str] = {}     # "{leitor_id}_{user_id}" -> último tipo registrado ("entry"/"exit")
+_grupo_sempre_liberado: dict[str, int] = {}  # leitor_id -> ID do grupo "Sempre Liberado"
+pessoas: list[dict]  = []             # pessoas cadastradas localmente
+_pessoas_lock = threading.Lock()
 
 
 # ──────────────────────────────────────────────────────
@@ -91,6 +108,45 @@ def carregar_leitores():
             print(f"[INIT] {len(leitores)} leitor(es) carregado(s)")
         except Exception:
             leitores = []
+
+
+# ──────────────────────────────────────────────────────
+#  PERSISTÊNCIA DE PESSOAS
+# ──────────────────────────────────────────────────────
+
+def salvar_pessoas():
+    Path(PESSOAS_FILE).write_text(
+        json.dumps(pessoas, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+
+def carregar_pessoas():
+    global pessoas
+    p = Path(PESSOAS_FILE)
+    if p.exists():
+        try:
+            pessoas = json.loads(p.read_text(encoding="utf-8"))
+            print(f"[INIT] {len(pessoas)} pessoa(s) carregada(s)")
+        except Exception:
+            pessoas = []
+
+def upsert_pessoa(dados: dict, img_bytes: bytes | None = None):
+    """Insere ou atualiza pessoa na lista local e salva a foto se fornecida."""
+    global pessoas
+    foto_key = dados.get("foto_key", "")
+    with _pessoas_lock:
+        idx = next((i for i, p in enumerate(pessoas) if p.get("foto_key") == foto_key), None)
+        if idx is not None:
+            pessoas[idx].update(dados)
+            if img_bytes:
+                pessoas[idx]["tem_foto"] = True
+        else:
+            dados.setdefault("tem_foto", img_bytes is not None)
+            pessoas.append(dados)
+        salvar_pessoas()
+    if img_bytes and foto_key:
+        FOTOS_DIR.mkdir(exist_ok=True)
+        (FOTOS_DIR / f"{foto_key}.jpg").write_bytes(img_bytes)
 
 
 # ──────────────────────────────────────────────────────
@@ -177,6 +233,36 @@ def buscar_nome_usuario(ip: str, session: str, user_id) -> dict:
     except Exception:
         pass
     return {"nome": f"ID {user_id}", "matricula": str(user_id)}
+
+
+def get_access_rule_id(ip: str, leitor_id: str, session: str) -> int:
+    """Busca o ID da regra de acesso padrão do leitor. Cacheia o resultado."""
+    if leitor_id in _grupo_sempre_liberado:
+        return _grupo_sempre_liberado[leitor_id]
+    try:
+        # Verifica qual regra já está sendo usada pelos usuários cadastrados
+        resp = requests.post(
+            f"http://{ip}/load_objects.fcgi?session={session}",
+            json={"object": "user_access_rules", "limit": 1},
+            timeout=5
+        )
+        regras_usuario = resp.json().get("user_access_rules", [])
+        if regras_usuario:
+            _grupo_sempre_liberado[leitor_id] = regras_usuario[0]["access_rule_id"]
+            return regras_usuario[0]["access_rule_id"]
+        # fallback: primeira regra disponível
+        resp2 = requests.post(
+            f"http://{ip}/load_objects.fcgi?session={session}",
+            json={"object": "access_rules", "limit": 1},
+            timeout=5
+        )
+        regras = resp2.json().get("access_rules", [])
+        if regras:
+            _grupo_sempre_liberado[leitor_id] = regras[0]["id"]
+            return regras[0]["id"]
+    except Exception:
+        pass
+    return 1
 
 
 def normalizar_evento(raw: dict, ip: str, session: str, leitor: dict) -> dict | None:
@@ -350,6 +436,31 @@ def criar_leitor(
     return novo
 
 
+@app.get("/debug/leitor/{lid}")
+def debug_leitor(lid: str):
+    """Endpoint temporário para inspecionar objetos do leitor (grupos, horários, portais)."""
+    leitor = next((l for l in leitores if l["id"] == lid), None)
+    if not leitor:
+        raise HTTPException(404, "Leitor não encontrado")
+    ip = leitor["ip"]
+    session = get_session(lid, ip)
+    resultado = {}
+    for obj in ["time_zones", "portals", "access_groups", "group_accesses",
+                "user_access_groups", "user_time_zones", "portal_users",
+                "user_portals", "access_rules", "portal_access_rules",
+                "user_access_rules", "access_levels", "user_access_levels"]:
+        try:
+            resp = requests.post(
+                f"http://{ip}/load_objects.fcgi?session={session}",
+                json={"object": obj},
+                timeout=5
+            )
+            resultado[obj] = resp.json()
+        except Exception as e:
+            resultado[obj] = {"erro": str(e)}
+    return resultado
+
+
 @app.put("/leitores/{lid}")
 def editar_leitor(
     lid:     str,
@@ -425,6 +536,17 @@ def cadastrar_em_leitor(ip: str, leitor_id: str, user_id: int, nome: str, matric
             else:
                 raise
 
+        # Associa à regra de acesso padrão para evitar bloqueio por tabela de horário
+        try:
+            rule_id = get_access_rule_id(ip, leitor_id, session)
+            requests.post(
+                f"http://{ip}/create_objects.fcgi?session={session}",
+                json={"object": "user_access_rules", "values": [{"user_id": user_id, "access_rule_id": rule_id}]},
+                timeout=10
+            )
+        except Exception:
+            pass
+
         # Envia foto
         if img_bytes:
             ts  = int(time.time())
@@ -472,6 +594,19 @@ async def cadastrar(
         except Exception as e:
             raise HTTPException(400, f"Erro ao processar foto: {e}")
 
+    # Salva pessoa localmente
+    upsert_pessoa({
+        "foto_key":   str(user_id),
+        "user_id":    user_id,
+        "matricula":  matricula,
+        "nome":       nome,
+        "tipo":       "aluno",
+        "nascimento": nascimento,
+        "ano":        ano,
+        "turma":      turma,
+        "turno":      turno,
+    }, img_bytes)
+
     ativos = [l for l in leitores if l.get("ativo", True)]
     resultados = []
     threads = []
@@ -494,6 +629,69 @@ async def cadastrar(
         "matricula":  matricula,
         "user_id":    user_id,
         "leitores":   resultados,
+    }
+
+
+# ──────────────────────────────────────────────────────
+#  ROTAS — CADASTRO DE FUNCIONÁRIO
+# ──────────────────────────────────────────────────────
+
+@app.post("/cadastrar-funcionario")
+async def cadastrar_funcionario(
+    cpf:   str = Form(...),
+    nome:  str = Form(...),
+    cargo: str = Form(""),
+    foto: UploadFile = File(...),
+):
+    if not leitores:
+        raise HTTPException(400, "Nenhum leitor cadastrado. Cadastre ao menos um leitor antes.")
+
+    digitos = "".join(filter(str.isdigit, cpf))
+    if len(digitos) != 11:
+        raise HTTPException(400, "CPF inválido. Informe os 11 dígitos.")
+
+    # Usa os 9 primeiros dígitos do CPF como ID do usuário no leitor
+    # (os 2 últimos são só dígitos verificadores, não identificam a pessoa)
+    # Isso garante que o ID caiba em 32 bits (máx ~999.999.999) e não colida
+    # com matrículas de alunos, que são números pequenos (3-5 dígitos).
+    user_id = int(digitos[:9])
+
+    try:
+        raw       = await foto.read()
+        img_bytes = processar_imagem(raw)
+    except Exception as e:
+        raise HTTPException(400, f"Erro ao processar foto: {e}")
+
+    # Salva pessoa localmente
+    upsert_pessoa({
+        "foto_key": "f" + str(user_id),
+        "user_id":  user_id,
+        "cpf":      cpf,
+        "nome":     nome,
+        "tipo":     "funcionario",
+        "cargo":    cargo,
+    }, img_bytes)
+
+    ativos = [l for l in leitores if l.get("ativo", True)]
+    resultados = []
+    lock_res = threading.Lock()
+
+    def cadastrar_thread(leitor):
+        r = cadastrar_em_leitor(leitor["ip"], leitor["id"], user_id, nome, cpf, img_bytes)
+        r["leitor_nome"] = leitor["nome"]
+        with lock_res:
+            resultados.append(r)
+
+    threads = [threading.Thread(target=cadastrar_thread, args=(l,)) for l in ativos]
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=40)
+
+    return {
+        "nome":    nome,
+        "cpf":     cpf,
+        "cargo":   cargo,
+        "user_id": user_id,
+        "leitores": resultados,
     }
 
 
@@ -528,6 +726,27 @@ async def importar_lote(
         "sem_foto": 0,
         "resultados": [],
     }
+
+    def _normalizar_data(val) -> str:
+        """Converte datas de qualquer formato para YYYY-MM-DD, ou retorna ''."""
+        import re
+        if not val or str(val).strip() in ("nan", "None", "NaT", ""):
+            return ""
+        val = str(val).strip()
+        if re.match(r"^\d{4}-\d{2}-\d{2}$", val):
+            return val
+        m = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", val)
+        if m:
+            return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+        try:  # número serial do Excel (ex: "44927.0")
+            serial = float(val)
+            if serial > 1000:
+                from datetime import timedelta, date as _date
+                d = _date(1899, 12, 30) + timedelta(days=int(serial))
+                return d.isoformat()
+        except (ValueError, OverflowError):
+            pass
+        return ""
 
     def _run():
         job = importacao_jobs[job_id]
@@ -569,6 +788,19 @@ async def importar_lote(
                         break
 
                 tem_foto = img_bytes is not None
+
+                # Salva pessoa localmente
+                upsert_pessoa({
+                    "foto_key":   str(user_id),
+                    "user_id":    user_id,
+                    "matricula":  matricula,
+                    "nome":       nome,
+                    "tipo":       "aluno",
+                    "nascimento": _normalizar_data(row.get("nascimento", "")),
+                    "ano":        str(row.get("ano") or ""),
+                    "turma":      str(row.get("turma") or ""),
+                    "turno":      str(row.get("turno") or ""),
+                }, img_bytes)
 
                 # Cadastra em todos os leitores ativos em paralelo
                 resultados_leitor: list[dict] = []
@@ -750,21 +982,170 @@ def download_logs(
 
 
 # ──────────────────────────────────────────────────────
+#  ROTAS — PESSOAS
+#  ATENÇÃO: rotas específicas devem vir ANTES de /{foto_key}
+# ──────────────────────────────────────────────────────
+
+@app.get("/pessoas")
+def listar_pessoas():
+    with _pessoas_lock:
+        return list(pessoas)
+
+
+@app.get("/pessoas/foto/{foto_key}")
+def foto_pessoa(foto_key: str):
+    p = FOTOS_DIR / f"{foto_key}.jpg"
+    if p.exists():
+        return FileResponse(p, media_type="image/jpeg")
+    raise HTTPException(404, "Foto não encontrada")
+
+
+@app.post("/pessoas/reenviar-todos")
+def reenviar_todos():
+    ativos = [l for l in leitores if l.get("ativo", True)]
+    if not ativos:
+        raise HTTPException(400, "Nenhum leitor ativo cadastrado.")
+    with _pessoas_lock:
+        total = len(pessoas)
+    if total == 0:
+        raise HTTPException(400, "Nenhuma pessoa cadastrada no sistema local.")
+
+    job_id = str(uuid.uuid4())[:8]
+    reenvio_jobs[job_id] = {
+        "status":   "running",
+        "total":    total,
+        "done":     0,
+        "ok":       0,
+        "com_erro": 0,
+    }
+
+    def _run():
+        job = reenvio_jobs[job_id]
+        try:
+            with _pessoas_lock:
+                lista = list(pessoas)
+            _ativos = [l for l in leitores if l.get("ativo", True)]
+            for p in lista:
+                user_id  = p.get("user_id")
+                nome     = p.get("nome", "")
+                ident    = p.get("matricula") or p.get("cpf", "")
+                foto_key = p.get("foto_key", "")
+                img_bytes = None
+                if p.get("tem_foto") and foto_key:
+                    fp = FOTOS_DIR / f"{foto_key}.jpg"
+                    if fp.exists():
+                        img_bytes = fp.read_bytes()
+
+                resultados: list[dict] = []
+                lock_r = threading.Lock()
+
+                def _cad(leitor, _uid=user_id, _nome=nome, _ident=ident, _img=img_bytes):
+                    r = cadastrar_em_leitor(leitor["ip"], leitor["id"], _uid, _nome, _ident, _img)
+                    with lock_r:
+                        resultados.append(r)
+
+                threads = [threading.Thread(target=_cad, args=(l,)) for l in _ativos]
+                for t in threads: t.start()
+                for t in threads: t.join(timeout=40)
+
+                tem_erro = any(r.get("erro") for r in resultados)
+                job["done"]     += 1
+                job["ok"]       += 0 if tem_erro else 1
+                job["com_erro"] += 1 if tem_erro else 0
+
+            job["status"] = "done"
+        except Exception as e:
+            job["status"]     = "error"
+            job["erro_geral"] = str(e)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"job_id": job_id, "total": total}
+
+
+@app.get("/pessoas/reenviar-todos/{job_id}")
+def status_reenvio(job_id: str):
+    job = reenvio_jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, "Job não encontrado")
+    return job
+
+
+@app.put("/pessoas/{foto_key}")
+async def editar_pessoa(
+    foto_key:   str,
+    nome:       str = Form(...),
+    nascimento: str = Form(""),
+    ano:        str = Form(""),
+    turma:      str = Form(""),
+    turno:      str = Form(""),
+    cargo:      str = Form(""),
+    foto: UploadFile | None = File(None),
+):
+    with _pessoas_lock:
+        pessoa = next((p for p in pessoas if p.get("foto_key") == foto_key), None)
+    if not pessoa:
+        raise HTTPException(404, "Pessoa não encontrada")
+
+    # Processa nova foto ou reutiliza a existente
+    img_bytes = None
+    if foto and foto.filename:
+        try:
+            raw       = await foto.read()
+            img_bytes = processar_imagem(raw)
+        except Exception as e:
+            raise HTTPException(400, f"Erro ao processar foto: {e}")
+    elif pessoa.get("tem_foto"):
+        foto_path = FOTOS_DIR / f"{foto_key}.jpg"
+        if foto_path.exists():
+            img_bytes = foto_path.read_bytes()
+
+    user_id = pessoa["user_id"]
+    ident   = pessoa.get("matricula") or pessoa.get("cpf", "")
+
+    dados = dict(pessoa)
+    dados["nome"] = nome
+    if pessoa.get("tipo") == "aluno":
+        dados.update({"nascimento": nascimento, "ano": ano, "turma": turma, "turno": turno})
+    else:
+        dados["cargo"] = cargo
+
+    upsert_pessoa(dados, img_bytes if (foto and foto.filename) else None)
+
+    ativos = [l for l in leitores if l.get("ativo", True)]
+    resultados: list[dict] = []
+    lock_res = threading.Lock()
+
+    def _cad(leitor):
+        r = cadastrar_em_leitor(leitor["ip"], leitor["id"], user_id, nome, ident, img_bytes)
+        r["leitor_nome"] = leitor["nome"]
+        with lock_res:
+            resultados.append(r)
+
+    threads = [threading.Thread(target=_cad, args=(l,)) for l in ativos]
+    for t in threads: t.start()
+    for t in threads: t.join(timeout=40)
+
+    return {"nome": nome, "foto_key": foto_key, "leitores": resultados}
+
+
+
+
+# ──────────────────────────────────────────────────────
 #  FRONTEND
 # ──────────────────────────────────────────────────────
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    p = Path(__file__).parent / "index.html"
+    p = _base_path() / "index.html"
     if p.exists():
         return HTMLResponse(p.read_text(encoding="utf-8"))
-    return HTMLResponse("<h2>Coloque o index.html na mesma pasta que server.py</h2>")
+    return HTMLResponse("<h2>Coloque o index.html na mesma pasta que o executável</h2>")
 
 
 @app.get("/image.png")
 def serve_image():
     """Serve a imagem PNG do logo"""
-    p = Path(__file__).parent / "image.png"
+    p = _base_path() / "image.png"
     if p.exists():
         return FileResponse(p, media_type="image/png")
     # Retorna um PNG vazio de 1x1 pixel como fallback
@@ -783,6 +1164,7 @@ def serve_image():
 @app.on_event("startup")
 def startup():
     carregar_leitores()
+    carregar_pessoas()
     ativos = [l for l in leitores if l.get("ativo", True)]
     for leitor in ativos:
         iniciar_poll(leitor)
@@ -791,4 +1173,4 @@ def startup():
 
 if __name__ == "__main__":
     print(f"\nServidor: http://localhost:{PORT}\n")
-    uvicorn.run("server:app", host=HOST, port=PORT, reload=False)
+    uvicorn.run(app, host=HOST, port=PORT, reload=False)
